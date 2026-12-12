@@ -19,16 +19,19 @@ $ comfyui-workflow-doctor H3_UltraRaissa.json
   ERROR   bypass-in-active-path [node 115 VAEDecodeAudio]: bypassed node
           sits in the middle of an active path; ComfyUI validation rejects
           links routed through bypassed nodes. Rewire around it or enable it.
-   -> 2 error(s), 14 warning(s)
+   -> 14 error(s), 34 warning(s)
 ```
 
 ## Install
 
 ```bash
-pip install comfyui-workflow-doctor   # or: pipx install comfyui-workflow-doctor
+pip install git+https://github.com/KodaArtMind/Comfyui-workflow-doctor
 ```
 
-No dependencies beyond Python 3.10+.
+(PyPI package coming soon.) No dependencies beyond Python 3.10+.
+
+Note: this is a standalone CLI that audits workflow JSON before you run it —
+not a ComfyUI custom node.
 
 ## Usage
 
