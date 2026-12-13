@@ -44,6 +44,15 @@ comfyui-workflow-doctor workflow.json --models-dir ~/ComfyUI/models
 
 # machine-readable output for scripts and CI
 comfyui-workflow-doctor workflow.json --json
+
+# also compare against a running ComfyUI: report custom nodes it does
+# not have installed and widget values that no longer fit a node's
+# inputs (the silent "shifted widget" failure, e.g. a sampler name
+# landing in the scheduler field after a custom-node update)
+comfyui-workflow-doctor workflow.json --object-info http://127.0.0.1:8188/object_info
+
+# ...or against a saved copy of /object_info, fully offline
+comfyui-workflow-doctor workflow.json --object-info object_info.json
 ```
 
 Exit code is `1` when errors are found, so it drops straight into CI or a
@@ -61,6 +70,9 @@ pre-commit hook for workflow repositories.
 | `muted-feeds-graph` | warning | Muted node feeding downstream inputs |
 | `lora-strength` | warning | LoRA strength outside 0..1 (identity drift territory) |
 | `orphan-node` | info | Active node with no links still runs every queue |
+| `missing-custom-node` | error | Node type absent from `--object-info` (custom node not installed) |
+| `widget-type-mismatch` | error | Widget value does not fit its input (shifted values included) |
+| `widget-count-mismatch` | warning | Stored widget count differs from what this ComfyUI expects |
 
 Both ComfyUI formats are supported: saved UI workflows
 (`{"nodes": [...], "links": [...]}`) and API prompts
