@@ -77,3 +77,58 @@ def test_api_format_broken_ref():
 def test_unknown_format():
     report = audit_workflow({"hello": "world"})
     assert any(f.code == "unknown-format" for f in report.errors)
+
+
+import json
+from pathlib import Path
+
+from comfyui_workflow_doctor.audit import load_object_info
+
+OBJECT_INFO = load_object_info(
+    str(Path(__file__).parent / "object_info_sample.json"))
+
+
+def test_object_info_missing_custom_node():
+    data = ui([node(1, "CheckpointLoaderSimple",
+                    widgets=["flux1-dev.safetensors"]),
+               node(2, "FancyCustomNode"), node(3, "MarkdownNote")],
+              [[10, 1, 0, 2, 0, "MODEL"]])
+    report = audit_workflow(data, object_info=OBJECT_INFO)
+    missing = [f for f in report.errors if f.code == "missing-custom-node"]
+    assert [f.node_type for f in missing] == ["FancyCustomNode"]
+
+
+def test_object_info_shifted_widget_sampler_in_scheduler():
+    # sampler/scheduler values swapped, as after a custom-node update
+    widgets = [42, "randomize", 20, 8.0, "normal", "euler", 1.0]
+    report = audit_workflow(ui([node(1, widgets=widgets)], []),
+                            object_info=OBJECT_INFO)
+    mismatches = [f for f in report.errors
+                  if f.code == "widget-type-mismatch"]
+    assert len(mismatches) == 2
+    assert any("shifted" in f.message for f in mismatches)
+
+
+def test_object_info_clean_workflow_no_new_findings():
+    widgets = [42, "fixed", 20, 8.0, "euler", "normal", 1.0]
+    report = audit_workflow(ui([node(1, widgets=widgets)], []),
+                            object_info=OBJECT_INFO)
+    assert not [f for f in report.findings
+                if f.code in ("widget-type-mismatch", "missing-custom-node",
+                              "widget-count-mismatch")]
+
+
+def test_object_info_api_format_named_inputs():
+    data = {"1": {"class_type": "KSampler",
+                  "inputs": {"seed": 1, "steps": 20, "cfg": 8.0,
+                             "sampler_name": "karras", "scheduler": "normal",
+                             "denoise": 1.0}},
+            "2": {"class_type": "UnknownNode", "inputs": {}}}
+    report = audit_workflow(data, object_info=OBJECT_INFO)
+    codes = {f.code for f in report.errors}
+    assert codes == {"widget-type-mismatch", "missing-custom-node"}
+
+
+def test_without_object_info_nothing_changes():
+    report = audit_workflow(ui([node(1, "FancyCustomNode")], []))
+    assert not any(f.code == "missing-custom-node" for f in report.findings)
