@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .audit import audit_workflow, load_workflow
+from .audit import audit_workflow, load_object_info, load_workflow
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,8 +26,24 @@ def main(argv: list[str] | None = None) -> int:
         help="ComfyUI models/ folder; report which expected model files "
         "are not found under it",
     )
+    parser.add_argument(
+        "--object-info",
+        metavar="FILE_OR_URL",
+        help="saved /object_info JSON file, or URL of a running ComfyUI "
+        "(e.g. http://127.0.0.1:8190/object_info); also report missing "
+        "custom nodes and shifted/incompatible widget values",
+    )
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
+
+    object_info = None
+    if args.object_info:
+        try:
+            object_info = load_object_info(args.object_info)
+        except Exception as exc:  # file, network or JSON problem
+            print(f"--object-info: cannot load {args.object_info}: {exc}",
+                  file=sys.stderr)
+            return 2
 
     exit_code = 0
     payload = []
@@ -38,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{path}: cannot read workflow: {exc}", file=sys.stderr)
             exit_code = 2
             continue
-        report = audit_workflow(data)
+        report = audit_workflow(data, object_info=object_info)
 
         missing = []
         if args.models_dir:
