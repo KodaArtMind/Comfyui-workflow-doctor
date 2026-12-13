@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "comfyui-workflow-doctor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Audit ComfyUI workflow JSON files for problems that break runs"
 readme = "README.md"
 license = { text = "MIT" }
