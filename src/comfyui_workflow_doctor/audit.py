@@ -16,6 +16,13 @@ Checks (UI format):
   * LoRA strengths outside the usual 0..1 range
   * orphan nodes (no links at all) that are still active
 
+With ``object_info`` (from a running ComfyUI ``/object_info`` endpoint or a
+saved copy of it), additionally:
+  * node types the running ComfyUI does not know (missing custom nodes)
+  * widget values that no longer fit the node's inputs -- the silent
+    "shifted widget" failure where e.g. a sampler name lands in the
+    scheduler field after a custom-node update
+
 Checks (API format):
   * inputs referencing node ids that do not exist
   * model / LoRA files and LoRA strengths, as above
@@ -25,6 +32,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -235,7 +243,138 @@ def _audit_api(data: dict, report: Report) -> None:
                     )
 
 
-def audit_workflow(data: dict) -> Report:
+
+# Frontend-only node types that never appear in /object_info.
+FRONTEND_ONLY_TYPES = {"Note", "MarkdownNote", "Reroute", "PrimitiveNode"}
+WIDGET_TYPES = {"INT", "FLOAT", "STRING", "BOOLEAN"}
+# Extra UI-only value ComfyUI stores after a seed widget.
+CONTROL_AFTER_GENERATE = {"fixed", "increment", "decrement", "randomize"}
+
+
+def load_object_info(source: str) -> dict:
+    """Load /object_info JSON from a local file or an http(s) URL."""
+    if source.startswith(("http://", "https://")):
+        with urllib.request.urlopen(source, timeout=15) as resp:
+            data = json.load(resp)
+    else:
+        with open(source, encoding="utf-8") as fh:
+            data = json.load(fh)
+    if not isinstance(data, dict) or not data:
+        raise ValueError("object_info does not contain a JSON object of node types")
+    return data
+
+
+def _widget_specs(node_info: dict) -> list[tuple[str, object]]:
+    """Ordered (name, type) pairs for inputs ComfyUI renders as widgets.
+
+    A combo input's type is the list of allowed values; link inputs have
+    types like MODEL/CLIP/IMAGE and are skipped.
+    """
+    specs = []
+    inputs = (node_info or {}).get("input") or {}
+    for section in ("required", "optional"):
+        for name, spec in (inputs.get(section) or {}).items():
+            if not isinstance(spec, (list, tuple)) or not spec:
+                continue
+            type_ = spec[0]
+            if isinstance(type_, list) or type_ in WIDGET_TYPES:
+                specs.append((name, type_))
+    return specs
+
+
+def _value_fits(value, type_) -> bool:
+    if isinstance(type_, list):  # combo: value must be one of the options
+        return value in type_
+    if type_ == "BOOLEAN":
+        return isinstance(value, bool)
+    if type_ == "INT":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if type_ == "FLOAT":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if type_ == "STRING":
+        return isinstance(value, str)
+    return True
+
+
+def _check_widget_value(report, value, name, type_, specs, node_id, node_type):
+    if _value_fits(value, type_):
+        return
+    hint = ""
+    if isinstance(value, str):
+        for other_name, other_type in specs:
+            if other_name != name and isinstance(other_type, list) and value in other_type:
+                hint = (f"; {value!r} is a valid value for '{other_name}', so the "
+                        "widget values look shifted by one position")
+                break
+    expected = "one of " + "/".join(map(str, type_[:6])) if isinstance(type_, list) else type_
+    report.findings.append(Finding(
+        "error", "widget-type-mismatch",
+        f"widget '{name}' holds {value!r}, expected {expected}{hint}",
+        node_id, node_type))
+
+
+def _audit_object_info(data: dict, report: Report, object_info: dict) -> None:
+    if report.fmt == "ui":
+        nodes = [(n.get("id"), n.get("type"), n) for n in data.get("nodes") or []]
+    elif report.fmt == "api":
+        nodes = [(nid, n.get("class_type"), n) for nid, n in data.items()
+                 if isinstance(n, dict)]
+    else:
+        return
+
+    missing: dict[str, list] = {}
+    for nid, ntype, node in nodes:
+        if not ntype or ntype in FRONTEND_ONLY_TYPES:
+            continue
+        if ntype not in object_info:
+            missing.setdefault(ntype, []).append(nid)
+            continue
+        specs = _widget_specs(object_info[ntype])
+        if not specs:
+            continue
+        if report.fmt == "api":
+            inputs = node.get("inputs") or {}
+            for name, type_ in specs:
+                if name in inputs and not isinstance(inputs[name], (list, tuple)):
+                    _check_widget_value(report, inputs[name], name, type_,
+                                        specs, nid, ntype)
+            continue
+        values = node.get("widgets_values")
+        if isinstance(values, dict):  # newer UI format: values by name
+            for name, type_ in specs:
+                if name in values:
+                    _check_widget_value(report, values[name], name, type_,
+                                        specs, nid, ntype)
+            continue
+        values = list(values or [])
+        # Drop the UI-only control_after_generate value stored after a seed.
+        aligned, spec_iter = [], iter(specs)
+        for value in values:
+            if aligned and isinstance(value, str) and value in CONTROL_AFTER_GENERATE \
+                    and "seed" in aligned[-1][0]:
+                continue
+            spec = next(spec_iter, None)
+            if spec is None:
+                break
+            aligned.append((spec[0], spec[1], value))
+        if len(values) > len(specs) + 1 or (values and len(aligned) < len(specs)
+                                            and len(values) < len(specs)):
+            report.findings.append(Finding(
+                "warning", "widget-count-mismatch",
+                f"workflow stores {len(values)} widget value(s) but this "
+                f"ComfyUI expects {len(specs)} widget(s); values may be shifted",
+                nid, ntype))
+        for name, type_, value in aligned:
+            _check_widget_value(report, value, name, type_, specs, nid, ntype)
+
+    for ntype, ids in sorted(missing.items()):
+        report.findings.append(Finding(
+            "error", "missing-custom-node",
+            f"node type not present in this ComfyUI (missing custom node?); "
+            f"used by node(s) {', '.join(map(str, ids))}",
+            ids[0], ntype))
+
+def audit_workflow(data: dict, object_info: dict | None = None) -> Report:
     report = Report()
     if "nodes" in data:
         report.fmt = "ui"
@@ -248,5 +387,7 @@ def audit_workflow(data: dict) -> Report:
             Finding("error", "unknown-format",
                     "file is neither a ComfyUI UI workflow nor an API prompt")
         )
+    if object_info:
+        _audit_object_info(data, report, object_info)
     report.models.sort()
     return report
