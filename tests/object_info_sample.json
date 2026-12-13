@@ -1,0 +1,109 @@
+{
+  "CheckpointLoaderSimple": {
+    "input": {
+      "required": {
+        "ckpt_name": [
+          [
+            "flux1-dev.safetensors",
+            "sdxl.safetensors"
+          ],
+          {}
+        ]
+      }
+    },
+    "output": [
+      "MODEL",
+      "CLIP",
+      "VAE"
+    ]
+  },
+  "KSampler": {
+    "input": {
+      "required": {
+        "model": [
+          "MODEL",
+          {}
+        ],
+        "seed": [
+          "INT",
+          {
+            "default": 0
+          }
+        ],
+        "steps": [
+          "INT",
+          {
+            "default": 20
+          }
+        ],
+        "cfg": [
+          "FLOAT",
+          {
+            "default": 8.0
+          }
+        ],
+        "sampler_name": [
+          [
+            "euler",
+            "dpmpp_2m",
+            "ddim"
+          ],
+          {}
+        ],
+        "scheduler": [
+          [
+            "normal",
+            "karras",
+            "beta"
+          ],
+          {}
+        ],
+        "denoise": [
+          "FLOAT",
+          {
+            "default": 1.0
+          }
+        ]
+      }
+    },
+    "output": [
+      "LATENT"
+    ]
+  },
+  "LoraLoader": {
+    "input": {
+      "required": {
+        "model": [
+          "MODEL",
+          {}
+        ],
+        "clip": [
+          "CLIP",
+          {}
+        ],
+        "lora_name": [
+          [
+            "style-lora.safetensors"
+          ],
+          {}
+        ],
+        "strength_model": [
+          "FLOAT",
+          {
+            "default": 1.0
+          }
+        ],
+        "strength_clip": [
+          "FLOAT",
+          {
+            "default": 1.0
+          }
+        ]
+      }
+    },
+    "output": [
+      "MODEL",
+      "CLIP"
+    ]
+  }
+}
